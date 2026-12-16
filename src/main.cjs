@@ -466,10 +466,11 @@ app.whenReady().then(() => {
   });
   let quitting = false;
   if (process.platform === "darwin" && process.arch === "arm64" && app.isPackaged && !process.defaultApp) {
-    const { autoUpdater } = require("electron");
+    const electron = require("electron");
+    const { appUpdates, addUpdateMenuItem } = require("./app-updates.cjs");
     const disabledKey = "DisableAutomaticAppUpdates";
-    const updates = require("./app-updates.cjs").appUpdates({
-      updater: autoUpdater,
+    const updates = appUpdates({
+      updater: electron.autoUpdater,
       version: app.getVersion(),
       preferences: {
         read: () => !systemPreferences.getUserDefault(disabledKey, "boolean"),
@@ -477,10 +478,14 @@ app.whenReady().then(() => {
       },
       busy: () => studioLocked || preparation || outline || library.open || closeRecordingMenu ||
         editingFiles.size || uploads.busy.size,
-      onChange: () => menu.rebuild(),
+      onChange: () => {
+        menu.rebuild();
+        refreshUpdateItem();
+      },
       // quitAndInstall closes windows before Electron emits before-quit.
       beforeInstall: () => { quitting = true; },
     });
+    const refreshUpdateItem = addUpdateMenuItem(electron, updates);
     menu.setUpdates(updates);
     app.once("will-quit", () => updates.close());
   }

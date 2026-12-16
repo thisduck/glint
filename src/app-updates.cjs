@@ -2,7 +2,7 @@ const feed = "https://github.com/thisduck/glint/releases/latest/download/updates
 
 function appUpdates({ updater, version, preferences, onChange, busy, beforeInstall }) {
   const labels = {
-    idle: "Check for updates…",
+    idle: "Check for Updates…",
     checking: "Checking for updates…",
     downloading: "Downloading update…",
     current: `Up to date (${version}) · Check again`,
@@ -44,9 +44,14 @@ function appUpdates({ updater, version, preferences, onChange, busy, beforeInsta
   updater.setFeedURL({ url: feed, serverType: "json" });
 
   function scheduledCheck() { if (enabled) check(); }
+  function checkRow() {
+    return { id: "checkUpdates", group: "Updates", kind: "button", label: labels[state],
+      disabled: ["checking", "downloading", "installing"].includes(state), apply: action };
+  }
   const initial = setTimeout(scheduledCheck, 5000);
   const periodic = setInterval(scheduledCheck, 4 * 60 * 60 * 1000);
   return {
+    checkRow,
     rows() {
       return [
         { id: "autoUpdates", group: "Updates", kind: "switch", label: "Automatic updates",
@@ -56,11 +61,25 @@ function appUpdates({ updater, version, preferences, onChange, busy, beforeInsta
             onChange();
             if (enabled) check();
           } },
-        { id: "checkUpdates", group: "Updates", kind: "button", label: labels[state],
-          disabled: ["checking", "downloading", "installing"].includes(state), apply: action },
+        checkRow(),
       ];
     },
     close() { clearTimeout(initial); clearInterval(periodic); },
   };
 }
-module.exports = { appUpdates };
+
+function addUpdateMenuItem({ Menu, MenuItem }, updates) {
+  const menu = Menu.getApplicationMenu();
+  const appMenu = menu.items[0].submenu;
+  const { id, label, apply } = updates.checkRow();
+  const item = new MenuItem({ id, label, click: apply });
+  appMenu.insert(1, item);
+  Menu.setApplicationMenu(menu);
+  return () => {
+    const row = updates.checkRow();
+    item.label = row.label;
+    item.enabled = !row.disabled;
+  };
+}
+
+module.exports = { appUpdates, addUpdateMenuItem };

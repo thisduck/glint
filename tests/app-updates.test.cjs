@@ -1,9 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { appUpdates } = require("../src/app-updates.cjs");
+const { appUpdates, addUpdateMenuItem } = require("../src/app-updates.cjs");
 
-function setup(t, enabled = true) {
+function setup(t, enabled = true, onChange = () => {}) {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const updater = new EventEmitter();
   updater.setFeedURL = t.mock.fn();
@@ -13,11 +13,31 @@ function setup(t, enabled = true) {
   const beforeInstall = t.mock.fn();
   const controller = appUpdates({
     updater, version: "1.0.0", preferences: { read: () => enabled, write: value => { enabled = value; } },
-    busy: () => busy, beforeInstall, onChange() {},
+    busy: () => busy, beforeInstall, onChange,
   });
   t.after(controller.close);
-  return { updater, rows: controller.rows, finish: () => { busy = false; }, beforeInstall, enabled: () => enabled };
+  return { updater, controller, rows: controller.rows, finish: () => { busy = false; }, beforeInstall, enabled: () => enabled };
 }
+
+test("the macOS menu checks manually and follows tray update state", t => {
+  const app = setup(t, false, () => refresh());
+  const items = [{ role: "about" }, { type: "separator" }];
+  const submenu = { insert: (index, item) => items.splice(index, 0, item) };
+  const menu = { items: [{ submenu }] };
+  const Menu = { getApplicationMenu: () => menu, setApplicationMenu: value => assert.equal(value, menu) };
+  const refresh = addUpdateMenuItem({ Menu, MenuItem: Object }, app.controller);
+  const item = items[1];
+  assert.equal(item.label, "Check for Updates…");
+  item.click();
+  assert.equal(app.updater.checkForUpdates.mock.callCount(), 1);
+  assert.equal(item.enabled, false);
+  app.updater.emit("update-downloaded");
+  assert.equal(item.enabled, true);
+  assert.equal(item.label, "Update and restart");
+  app.finish();
+  item.click();
+  assert.equal(app.updater.quitAndInstall.mock.callCount(), 1);
+});
 
 test("scheduled and manual checks share a download, and restarting waits for active work", t => {
   const app = setup(t);
