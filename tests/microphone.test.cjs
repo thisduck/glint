@@ -24,11 +24,13 @@ test("profiles remember independent microphone and mute settings after reopening
   reopened.db.close();
 });
 
-for (const missing of [false, true]) {
+for (const mode of ["unplugged", "missing", "system only"]) {
+  const missing = mode === "missing";
+  const systemOnly = mode === "system only";
   test(
-    "microphone falls back " + (missing ? "at startup" : "when unplugged"),
+    "recording audio with microphone " + mode,
     async () => {
-      const { openMicrophone } = await import("../src/microphone.mjs");
+      const { openRecordingAudio } = await import("../src/microphone.mjs");
       const calls = [];
       const makeStream = () => {
         const track = {
@@ -41,7 +43,14 @@ for (const missing of [false, true]) {
       };
       const output = makeStream();
       const playback = makeStream();
-      const connected = new Set();
+      const connected = new Map();
+      const node = (...params) => ({
+        ...Object.fromEntries(params.map((key) => [key, {}])),
+        connect(target) { this.target = target; },
+      });
+      const filter = node("frequency", "Q");
+      const compressor = node("threshold", "knee", "ratio", "attack", "release");
+      const guard = node();
       let input,
         closed = false,
         fallback = 0;
@@ -54,31 +63,48 @@ for (const missing of [false, true]) {
       };
       const context = {
         createMediaStreamDestination: () => ({ stream: output }),
+        createBiquadFilter: () => filter,
+        createDynamicsCompressor: () => compressor,
+        createWaveShaper: () => guard,
         async resume() {},
         async close() {
           closed = true;
         },
         createMediaStreamSource: (stream) => ({
-          connect() { connected.add(stream); },
+          connect(target) { connected.set(stream, target); },
           disconnect() { connected.delete(stream); },
         }),
       };
-      const mic = await openMicrophone(
+      const mic = await openRecordingAudio(
         devices,
-        "usb",
+        systemOnly ? null : "usb",
         () => fallback++,
         assert.fail,
         { context, playback },
       );
-      if (!missing) await input.getTracks()[0].onended();
-      assert.deepEqual(calls, [{ deviceId: { exact: "usb" } }, true]);
-      assert.equal(fallback, 1);
+      if (systemOnly) {
+        assert.deepEqual(calls, []);
+        assert.equal(fallback, 0);
+      } else {
+        if (!missing) await input.getTracks()[0].onended();
+        assert.deepEqual(calls, [{ deviceId: { exact: "usb" } }, true]);
+        assert.equal(fallback, 1);
+        assert.equal(connected.get(input), filter);
+        assert.equal(filter.type, "highpass");
+        assert.equal(filter.target, compressor);
+      }
       assert.equal(mic.track, output.getTracks()[0]);
-      assert.deepEqual(connected, new Set([playback, input]));
+      assert.equal(connected.get(playback), compressor);
+      assert.equal(compressor.target, guard);
+      assert.equal(guard.target.stream, output);
+      const curve = guard.curve;
+      assert.ok(Math.max(...curve) < 0.8 && Math.min(...curve) > -0.8);
+      assert.equal(curve[(curve.length - 1) / 4], -0.5);
+      assert.equal(curve[3 * (curve.length - 1) / 4], 0.5);
       mic.close();
       assert.equal(connected.size, 0);
       assert.equal(playback.getAudioTracks()[0].readyState, "live");
-      assert.equal(input.getTracks()[0].readyState, "ended");
+      if (!systemOnly) assert.equal(input.getTracks()[0].readyState, "ended");
       assert.equal(closed, true);
     },
   );

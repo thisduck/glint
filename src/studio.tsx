@@ -24,7 +24,7 @@ import {
 } from "./capture-preferences.mjs";
 import { bubbleBounds, cameraComposition } from "./camera.mjs";
 import { qualityPresets, saveCaptureQuality, cameraConstraints, readCaptureQuality, recorderOptions, screenConstraints } from "./capture-quality.mjs";
-import { openMicrophone } from "./microphone.mjs";
+import { openRecordingAudio } from "./microphone.mjs";
 import { SourcePicker, qualityLabels, type CaptureSource, type CaptureQuality, type QualityKey } from "./source-picker";
 const api = window.desk;
 export function Studio({ profile, profiles, onProfile, refreshProfile, lock, fail, error = "" }) {
@@ -479,7 +479,7 @@ export function Studio({ profile, profiles, onProfile, refreshProfile, lock, fai
     const fromSetup = setupActive.current;
     let activeMs = 0,
       startedAt,
-      microphone,
+      recordingAudio,
       writeFailed = false;
     let tracks = [],
       id = null,
@@ -490,7 +490,7 @@ export function Studio({ profile, profiles, onProfile, refreshProfile, lock, fai
     fail("");
     function reset() {
       api.showStudio().catch((e) => fail(e.message));
-      microphone?.close();
+      recordingAudio?.close();
       releaseCapture();
       choose(null);
       tracks.forEach((t) => t.stop());
@@ -508,10 +508,10 @@ export function Studio({ profile, profiles, onProfile, refreshProfile, lock, fai
       const playback = display.getAudioTracks()[0];
       if (playback && playback.readyState !== "live")
         throw Error("System audio disconnected. Choose your screen or window again.");
-      if (mic) {
-        microphone = await openMicrophone(
+      if (mic || playback) {
+        recordingAudio = await openRecordingAudio(
           navigator.mediaDevices,
-          profile.microphoneId,
+          mic ? profile.microphoneId : null,
           () => setNotice("Using the system default microphone."),
           (error) => {
             failure = error;
@@ -520,13 +520,11 @@ export function Studio({ profile, profiles, onProfile, refreshProfile, lock, fai
           },
           { playback: playback ? display : undefined },
         );
-        tracks.push(microphone.track);
-        listInputs().catch(() => {});
-      } else if (playback) {
-        tracks.push(playback);
+        tracks.push(recordingAudio.track);
+        if (mic) listInputs().catch(() => {});
       }
       if (fromSetup && setupActive.current !== fromSetup) {
-        microphone?.close();
+        recordingAudio?.close();
         setPhase("idle");
         lock(false);
         return;
@@ -535,7 +533,7 @@ export function Studio({ profile, profiles, onProfile, refreshProfile, lock, fai
       const r = new MediaRecorder(stream, recorderOptions(captureQuality.current.screen, stream.getVideoTracks()[0].getSettings()));
       await leaveSetup(false);
       if (!(await api.countdown(source.id))) {
-        microphone?.close();
+        recordingAudio?.close();
         await api.showStudio();
         setPhase("idle");
         lock(false);
@@ -588,9 +586,9 @@ export function Studio({ profile, profiles, onProfile, refreshProfile, lock, fai
         // A take that already failed is kept like any other stop: the source
         // may be gone, so starting over could lose the only copy.
         if (restart && !failure) {
-          // Only the microphone is per-take; the video and system-audio tracks
+          // Only the audio mix is per-take; the video and system-audio tracks
           // belong to the live capture the next take reuses.
-          microphone?.close();
+          recordingAudio?.close();
           recorder.current = null;
           try {
             await pending;
